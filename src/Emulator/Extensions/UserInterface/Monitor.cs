@@ -389,6 +389,27 @@ namespace Antmicro.Renode.UserInterface
             }
         }
 
+        public bool TryLoadAssembly(string filename, ICommandInteraction writer = null)
+        {
+            writer = writer ?? Interaction;
+            try
+            {
+                // Loaded like an ad-hoc compiled plugin (TryCompilePlugin): into memory first, so that later
+                // plugins can reference its types, then scanned for peripherals, commands and extension methods.
+                Assembly.LoadFrom(filename);
+                cache.ClearCache();
+                return TypeManager.Instance.ScanFile(filename);
+            }
+            catch(Exception e)
+                when(e is IOException
+                  || e is BadImageFormatException
+                  || e is RecoverableException)
+            {
+                writer.WriteError($"Errors during loading of {filename}:\r\n" + e.Message.Replace(Environment.NewLine, "\r\n"));
+                return false;
+            }
+        }
+
         public void BindStatic(string name, Func<object> objectServer) =>
             MonitorContext.BindStatic(name, objectServer);
 
@@ -818,7 +839,7 @@ namespace Antmicro.Renode.UserInterface
 
         private void InitCommands()
         {
-            var includeCommand = new IncludeFileCommand(this, (x, y) => pythonRunner.TryExecutePythonScript(x, y), x => TryExecuteScript(x), (x, y) => TryCompilePlugin(x, y), (x, y) => TryLoadPlatform(x, y));
+            var includeCommand = new IncludeFileCommand(this, (x, y) => pythonRunner.TryExecutePythonScript(x, y), x => TryExecuteScript(x), (x, y) => TryCompilePlugin(x, y), (x, y) => TryLoadPlatform(x, y), (x, y) => TryLoadAssembly(x, y));
             Commands.Add(new HelpCommand(this, () =>
             {
                 var gic = GetInternalCommands;

@@ -19,12 +19,13 @@ namespace Antmicro.Renode.UserInterface.Commands
 {
     public class IncludeFileCommand : Command
     {
-        public IncludeFileCommand(Monitor monitor, Func<string, ICommandInteraction, bool> pythonExecutor, Func<string, bool> scriptExecutor, Func<string[], ICommandInteraction, bool> csharpExecutor, Func<string, ICommandInteraction, bool> replExecutor) : base(monitor, "include", "loads a Monitor script, Python code, platform file or a plugin class.", "i")
+        public IncludeFileCommand(Monitor monitor, Func<string, ICommandInteraction, bool> pythonExecutor, Func<string, bool> scriptExecutor, Func<string[], ICommandInteraction, bool> csharpExecutor, Func<string, ICommandInteraction, bool> replExecutor, Func<string, ICommandInteraction, bool> assemblyExecutor) : base(monitor, "include", "loads a Monitor script, Python code, platform file, a plugin class or an assembly.", "i")
         {
             this.CsharpExecutor = csharpExecutor;
             this.PythonExecutor = pythonExecutor;
             this.ScriptExecutor = scriptExecutor;
             this.ReplExecutor = replExecutor;
+            this.AssemblyExecutor = assemblyExecutor;
         }
 
         public override void PrintHelp(ICommandInteraction writer)
@@ -37,6 +38,7 @@ namespace Antmicro.Renode.UserInterface.Commands
             writer.WriteLine("*.cs   - plugin file(s)");
             writer.WriteLine("*.py   - python script");
             writer.WriteLine("*.repl - platform description file");
+            writer.WriteLine("*.dll  - compiled plugin assembly");
             writer.WriteLine("other  - monitor script");
         }
 
@@ -89,6 +91,9 @@ namespace Antmicro.Renode.UserInterface.Commands
                 case ".repl":
                     result = ReplExecutor(path, writer);
                     break;
+                case ".dll":
+                    result = AssemblyExecutor(path, writer);
+                    break;
                 default:
                     result = ScriptExecutor(path);
                     break;
@@ -102,5 +107,6 @@ namespace Antmicro.Renode.UserInterface.Commands
         private readonly Func<string[], ICommandInteraction, bool> CsharpExecutor;
         private readonly Func<string, ICommandInteraction, bool> PythonExecutor;
         private readonly Func<string, ICommandInteraction, bool> ReplExecutor;
+        private readonly Func<string, ICommandInteraction, bool> AssemblyExecutor;
     }
 }
