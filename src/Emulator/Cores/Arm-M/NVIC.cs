@@ -29,8 +29,12 @@ namespace Antmicro.Renode.Peripherals.IRQControllers
     [AllowedTranslations(AllowedTranslation.ByteToDoubleWord | AllowedTranslation.WordToDoubleWord)]
     public class NVIC : IDoubleWordPeripheral, IHasDivisibleFrequency, IKnownSize, IIRQController, IHasMappedRegisters
     {
-        public NVIC(IMachine machine, ulong systickFrequency = 50 * 0x800000, byte priorityMask = 0xFF, bool haltSystickOnDeepSleep = true)
+        // systickCalibration: the SysTick calibration value register (SYST_CALIB) as the implementation gives it, in place
+        // of the one derived from systickFrequency (TENMS its count for 10 ms, NOREF set); systickResetValue: the SysTick
+        // current value (SYST_CVR) from reset, which the architecture leaves UNKNOWN, in place of the counter's maximum
+        public NVIC(IMachine machine, ulong systickFrequency = 50 * 0x800000, byte priorityMask = 0xFF, bool haltSystickOnDeepSleep = true, uint? systickCalibration = null, uint? systickResetValue = null)
         {
+            this.systickCalibration = systickCalibration;
             mapper = new RegisterMapper(this.GetType());
             priorities = new ExceptionSimpleArray<byte>();
             activeIRQs = new Stack<int>();
@@ -52,7 +56,7 @@ namespace Antmicro.Renode.Peripherals.IRQControllers
             resetMachine = machine.RequestReset;
             systick = new SecurityBanked<SysTick>
             {
-                NonSecureVal = new SysTick(machine, this, systickFrequency)
+                NonSecureVal = new SysTick(machine, this, systickFrequency) { ResetValue = systickResetValue }
             };
             RegisterCollection = new DoubleWordRegisterCollection(this);
             DefineRegisters();
@@ -903,7 +907,7 @@ namespace Antmicro.Renode.Peripherals.IRQControllers
                 {
                     throw new ConstructionException($"Only {nameof(MPUVersion.PMSAv8)} is supported with TrustZone");
                 }
-                systick.SecureVal = new SysTick(machine, this, systick.NonSecureVal.Frequency, true);
+                systick.SecureVal = new SysTick(machine, this, systick.NonSecureVal.Frequency, true) { ResetValue = systick.NonSecureVal.ResetValue };
             }
 
             if(cpu.Model == "cortex-m7")
@@ -1124,10 +1128,10 @@ namespace Antmicro.Renode.Peripherals.IRQControllers
 
             Registers.SysTickCalibrationValue.Define(RegisterCollection)
                 // Note that some reference manuals state that this value is for 1ms interval and not for 10ms
-                .WithValueField(0, 24, FieldMode.Read, valueProviderCallback: _ => SysTickMaxValue & (uint)(systick.Get(isNextAccessSecure).Frequency / SysTickCalibration100Hz), name: "TENMS")
+                .WithValueField(0, 24, FieldMode.Read, valueProviderCallback: _ => SysTickMaxValue & (systickCalibration ?? (uint)(systick.Get(isNextAccessSecure).Frequency / SysTickCalibration100Hz)), name: "TENMS")
                 .WithReservedBits(24, 6)
-                .WithFlag(30, FieldMode.Read, valueProviderCallback: _ => systick.Get(isNextAccessSecure).Frequency % SysTickCalibration100Hz != 0, name: "SKEW")
-                .WithFlag(31, FieldMode.Read, valueProviderCallback: _ => true, name: "NOREF");
+                .WithFlag(30, FieldMode.Read, valueProviderCallback: _ => systickCalibration.HasValue ? (systickCalibration.Value & (1u << 30)) != 0 : systick.Get(isNextAccessSecure).Frequency % SysTickCalibration100Hz != 0, name: "SKEW")
+                .WithFlag(31, FieldMode.Read, valueProviderCallback: _ => systickCalibration.HasValue ? (systickCalibration.Value & (1u << 31)) != 0 : true, name: "NOREF");
 
             Registers.InterruptControlState.Define(RegisterCollection)
                 .WithValueField(0, 9, FieldMode.Read, valueProviderCallback: _ => (uint)(activeIRQs.Count == 0 ? 0 : activeIRQs.Peek()), name: "VECTACTIVE")
@@ -1957,6 +1961,11 @@ namespace Antmicro.Renode.Peripherals.IRQControllers
             case MPUVersion.PMSAv7:
                 // Not supported with TrustZone. That's checked when attaching the CPU
                 DebugHelper.Assert(!isSecure);
+                if(cpu.NumberOfMPURegions == 0)
+                {
+                    // No MPU implemented (MPU_TYPE.DREGION is 0): its registers read as zero
+                    return 0;
+                }
                 return HandleMPUReadV7(offset);
             case MPUVersion.PMSAv8:
                 return HandleMPUReadV8(offset, isSecure);
@@ -1972,6 +1981,12 @@ namespace Antmicro.Renode.Peripherals.IRQControllers
             case MPUVersion.PMSAv7:
                 // Not supported with TrustZone. That's checked when attaching the CPU
                 DebugHelper.Assert(!isSecure);
+                if(cpu.NumberOfMPURegions == 0)
+                {
+                    // No MPU implemented (MPU_TYPE.DREGION is 0): writes to its registers are ignored
+                    this.Log(LogLevel.Debug, "MPU: Ignoring a write of 0x{0:X08} to offset 0x{1:X}, no MPU is implemented", value, offset);
+                    break;
+                }
                 HandleMPUWriteV7(offset, value);
                 break;
             case MPUVersion.PMSAv8:
@@ -2836,6 +2851,7 @@ namespace Antmicro.Renode.Peripherals.IRQControllers
         private readonly InterruptTargetSecurityState[] targetInterruptSecurityState;
 
         private readonly bool defaultHaltSystickOnDeepSleep;
+        private readonly uint? systickCalibration;
         private readonly SecurityBanked<SysTick> systick;
         private readonly byte priorityMask;
         private readonly SecurityBanked<bool> currentSevOnPending;
@@ -2956,8 +2972,14 @@ namespace Antmicro.Renode.Peripherals.IRQControllers
                 CountFlag = false;
 
                 systick.Reset();
+                if(ResetValue.HasValue)
+                {
+                    systick.Value = ResetValue.Value;
+                }
                 systick.AutoUpdate = true;
             }
+
+            public ulong? ResetValue { get; set; } // SYST_CVR from reset, the counter's maximum where not given
 
             public void UpdateSystickValue()
             {
