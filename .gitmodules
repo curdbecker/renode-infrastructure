@@ -1,3 +1,4 @@
 [submodule "src/Emulator/Cores/tlib"]
 	path = src/Emulator/Cores/tlib
-	url = https://github.com/antmicro/tlib.git
+	url = git@github.com:curdbecker/tlib.git
+	branch = sd8797
