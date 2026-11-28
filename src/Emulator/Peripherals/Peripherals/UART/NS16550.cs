@@ -836,9 +836,10 @@ namespace Antmicro.Renode.Peripherals.UART
             return level == 1 ? fifoSize / 4 : level == 2 ? fifoSize / 2 : fifoSize - 2;
         }
 
+        // the CPU's time synced only on its own thread: the bus also names a CPU for a thread that once ran one
         private TimeInterval Now()
         {
-            if(machine.SystemBus.TryGetCurrentCPU(out var cpu))
+            if(machine.SystemBus.TryGetCurrentCPU(out var cpu) && cpu.OnPossessedThread)
             {
                 cpu.SyncTime();
             }
