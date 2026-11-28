@@ -568,6 +568,8 @@ namespace Antmicro.Renode.Peripherals.IRQControllers
             }
             switch((Registers)offset)
             {
+            case Registers.ImplementationDefined0:
+                break;
             case Registers.VectorTableOffset:
                 SetTrustZoneBankedRegisterValue(isSecure, (val) => cpu.VectorTableOffset = val, (val) => cpu.VectorTableOffsetNonSecure = val, value & 0xFFFFFF80);
                 break;
@@ -774,6 +776,8 @@ namespace Antmicro.Renode.Peripherals.IRQControllers
             }
             switch((Registers)offset)
             {
+            case Registers.ImplementationDefined0:
+                return 0;
             case Registers.VectorTableOffset:
                 return GetTrustZoneBankedRegisterValue(isSecure, () => cpu.VectorTableOffset, () => cpu.VectorTableOffsetNonSecure);
             case Registers.CPUID:
@@ -3161,6 +3165,10 @@ namespace Antmicro.Renode.Peripherals.IRQControllers
 
         private enum Registers
         {
+            // the SCS's first word, no register of ARMv7-M's: it reads zero and ignores writes, as a Cortex-M3 was
+            // measured to (the Marvell 88W8797's, read after writes of 1 and 0); ThreadX's older Cortex-M3 port writes 1
+            // there as it starts its scheduler
+            ImplementationDefined0 = 0x0,
             InterruptControllerType = 0x4,
             SysTickControl = 0x10,
             SysTickReloadValue = 0x14,
