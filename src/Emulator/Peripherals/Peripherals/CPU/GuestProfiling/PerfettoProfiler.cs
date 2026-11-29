@@ -93,7 +93,7 @@ namespace Antmicro.Renode.Peripherals.CPU.GuestProfiling
 
         private ulong InstructionCountToNs(ulong instructionCount)
         {
-            return TimeInterval.FromCPUCycles(instructionCount, cpu.PerformanceInMips, out var _).TotalNanoseconds;
+            return TimeInterval.FromInstructions(instructionCount, cpu.PerformanceInIps, out var _).TotalNanoseconds;
         }
 
         private void WriteNewContextIfNeeded(ulong id)

@@ -58,14 +58,13 @@ namespace Antmicro.Renode.Peripherals.CPU
 
         public void SkipTime(TimeInterval amountOfTime)
         {
-            var instructions = amountOfTime.ToCPUCycles(PerformanceInMips, out var residuum);
+            var instructions = amountOfTime.ToInstructions(PerformanceInIps, out var residuum);
             if(residuum > 0)
             {
                 // We want to execute instructions for at least required amount of time, so we should add
-                // instructions += ceil(residuum / TicksPerMicrosecond) * PerformanceInMips
-                // As residuum < TicksPerMicrosecond by definition, ceiling of it will be always 1
-                instructions += PerformanceInMips;
-                var newInterval = TimeInterval.FromCPUCycles(instructions, PerformanceInMips, out var _);
+                // the instructions of a microsecond, rounded up, as residuum < TicksPerMicrosecond by definition
+                instructions += (PerformanceInIps + TimeInterval.InstructionsPerSecondInMips - 1) / TimeInterval.InstructionsPerSecondInMips;
+                var newInterval = TimeInterval.FromInstructions(instructions, PerformanceInIps, out var _);
                 this.Log(LogLevel.Warning, "Conversion from time to instructions is not exact, real time skipped: {0}", newInterval);
             }
             SkipInstructions += instructions;
@@ -305,8 +304,17 @@ namespace Antmicro.Renode.Peripherals.CPU
 
         public uint PerformanceInMips
         {
-            get => performanceInMips.Value;
-            set => performanceInMips.Value = value;
+            get => (uint)(PerformanceInIps / TimeInterval.InstructionsPerSecondInMips);
+            set => PerformanceInIps = value * TimeInterval.InstructionsPerSecondInMips;
+        }
+
+        // the CPU's rate in instructions a second, of which PerformanceInMips is the whole millions; the emulated time
+        // is exact for whole groups of PerformanceInIps / gcd(PerformanceInIps, 10^9) instructions
+        // (TimeInterval.FromInstructions), at most 10 us at a multiple of 0.1 MIPS
+        public ulong PerformanceInIps
+        {
+            get => performanceInIps.Value;
+            set => performanceInIps.Value = value;
         }
 
         public virtual ulong SkipInstructions
@@ -581,7 +589,7 @@ namespace Antmicro.Renode.Peripherals.CPU
                 // CPU is `executedResiduum` instructions ahead of the reported time and this value is smaller than the smallest positive possible amount to report,
                 // so we report sum of currently executed/skipped instructions and residuum from previously reported progress.
                 var cycles = instructions + executedResiduum;
-                var intervalToReport = TimeInterval.FromCPUCycles(cycles, PerformanceInMips, out executedResiduum);
+                var intervalToReport = TimeInterval.FromInstructions(cycles, PerformanceInIps, out executedResiduum);
                 ElapsedCycles += cycles;
                 TimeHandle.ReportProgress(intervalToReport);
             }
@@ -805,7 +813,7 @@ namespace Antmicro.Renode.Peripherals.CPU
                 return CpuResult.NothingExecuted;
             }
 
-            using(performanceInMips.Seal())
+            using(performanceInIps.Seal())
             {
                 this.Trace($"CPU thread body running... granted {interval.Ticks} ticks");
                 var mmuFaultThrown = false;
@@ -813,7 +821,7 @@ namespace Antmicro.Renode.Peripherals.CPU
                 var initialTotalElapsedTime = TimeHandle.TotalElapsedTime;
                 TimeInterval virtualTimeAhead;
 
-                var instructionsToExecuteThisRound = interval.ToCPUCycles(PerformanceInMips, out ulong ticksResiduum);
+                var instructionsToExecuteThisRound = interval.ToInstructions(PerformanceInIps, out ulong ticksResiduum);
                 if(instructionsToExecuteThisRound <= executedResiduum)
                 {
                     this.Trace("not enough time granted, reporting continue");
@@ -879,11 +887,11 @@ namespace Antmicro.Renode.Peripherals.CPU
                             if(!machine.LocalTimeSource.AdvanceImmediately && virtualTimeAhead.Ticks > 0 && instructionsToSkip > 0)
                             {
                                 // Don't fall behind realtime by sleeping
-                                var intervalToSleep = TimeInterval.FromCPUCycles(instructionsToSkip, PerformanceInMips, out var cyclesResiduum).WithTicksMin(virtualTimeAhead.Ticks);
+                                var intervalToSleep = TimeInterval.FromInstructions(instructionsToSkip, PerformanceInIps, out var cyclesResiduum).WithTicksMin(virtualTimeAhead.Ticks);
                                 sleeper.Sleep(intervalToSleep.ToTimeSpan(out var nsResiduum), out var intervalSlept);
                                 // If we have a CPU of less than 10 MIPS, it might be the case that the interval slept (which is in units of 100 ns)
                                 // is less than 1 instruction. Just round up it in this case.
-                                instructionsToSkip = Math.Max(TimeInterval.FromTimeSpan(intervalSlept, nsResiduum).ToCPUCycles(PerformanceInMips, out var _) + cyclesResiduum, 1);
+                                instructionsToSkip = Math.Max(TimeInterval.FromTimeSpan(intervalSlept, nsResiduum).ToInstructions(PerformanceInIps, out var _) + cyclesResiduum, 1);
                             }
 
                             ReportProgress(instructionsToSkip);
@@ -946,7 +954,7 @@ namespace Antmicro.Renode.Peripherals.CPU
                     // reportedInstructions + executedResiduum + instructionsLeft = instructionsToExecuteThisRound
                     // reportedInstructions is divisible by instructionsPerTick and instructionsToExecuteThisRound is divisible by instructionsPerTick
                     // so instructionsLeft + executedResiduum is divisible by instructionsPerTick and residuum is 0
-                    var timeLeft = TimeInterval.FromCPUCycles(instructionsLeft + executedResiduum, PerformanceInMips, out var residuum) + TimeInterval.FromMicroseconds(ticksResiduum);
+                    var timeLeft = TimeInterval.FromInstructions(instructionsLeft + executedResiduum, PerformanceInIps, out var residuum) + TimeInterval.FromMicroseconds(ticksResiduum);
                     DebugHelper.Assert(residuum == 0);
                     if(instructionsLeft > 0)
                     {
@@ -1003,7 +1011,7 @@ namespace Antmicro.Renode.Peripherals.CPU
         private ulong InstructionsToNearestLimit()
         {
             var nearestLimitIn = ((BaseClockSource)machine.ClockSource).NearestLimitIn;
-            var instructionsToNearestLimit = nearestLimitIn.ToCPUCycles(PerformanceInMips, out var unused);
+            var instructionsToNearestLimit = nearestLimitIn.ToInstructions(PerformanceInIps, out var unused);
             // the limit must be reached or surpassed for limit's owner to execute
             if(instructionsToNearestLimit <= executedResiduum)
             {
@@ -1106,7 +1114,7 @@ namespace Antmicro.Renode.Peripherals.CPU
         private ulong instructionsLeftThisRound;
         private ulong instructionsExecutedThisRound;
         private bool enterStepModeAfterFinishingTimeInterval;
-        private readonly SealableValue<uint> performanceInMips = new SealableValue<uint>();
+        private readonly SealableValue<ulong> performanceInIps = new SealableValue<ulong>();
 
         private readonly object cpuThreadBodyLock = new object();
 

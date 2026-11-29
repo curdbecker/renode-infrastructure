@@ -133,14 +133,22 @@ namespace Antmicro.Renode.Time
 
         public static TimeInterval FromCPUCycles(ulong cycles, uint performanceInMips, out ulong cyclesResiduum)
         {
+            return FromInstructions(cycles, performanceInMips * InstructionsPerSecondInMips, out cyclesResiduum);
+        }
+
+        // The time `instructions` take at `instructionsPerSecond`. The conversion is exact for whole groups of
+        // instructionsPerSecond / gcd(instructionsPerSecond, TicksPerSecond) instructions, the rest is returned in
+        // `residuum`: at most 1 us at a whole number of MIPS, at most 10 us at a multiple of 0.1 MIPS.
+        public static TimeInterval FromInstructions(ulong instructions, ulong instructionsPerSecond, out ulong residuum)
+        {
             checked
             {
-                var residuumModulus = performanceInMips / Misc.GCD(performanceInMips, TicksPerMicrosecond);
-                cyclesResiduum = cycles % residuumModulus;
-                cycles -= cyclesResiduum;
+                var residuumModulus = instructionsPerSecond / Misc.GCD(instructionsPerSecond, TicksPerSecond);
+                residuum = instructions % residuumModulus;
+                instructions -= residuum;
 
-                ulong ticks = cycles * TicksPerMicrosecond / performanceInMips;
-                return FromTicks(ticks);
+                var ticks = (UInt128)instructions * TicksPerSecond / instructionsPerSecond;
+                return FromTicks((ulong)ticks);
             }
         }
 
@@ -259,7 +267,14 @@ namespace Antmicro.Renode.Time
 
         public ulong ToCPUCycles(uint performanceInMips, out ulong ticksCountResiduum)
         {
-            var maxTicks = FromCPUCycles(ulong.MaxValue / TicksPerMicrosecond, performanceInMips, out var unused).Ticks;
+            return ToInstructions(performanceInMips * InstructionsPerSecondInMips, out ticksCountResiduum);
+        }
+
+        // The instructions this interval holds at `instructionsPerSecond`, ulong.MaxValue from the time of
+        // ulong.MaxValue / TicksPerMicrosecond instructions on
+        public ulong ToInstructions(ulong instructionsPerSecond, out ulong ticksCountResiduum)
+        {
+            var maxTicks = FromInstructions(ulong.MaxValue / TicksPerMicrosecond, instructionsPerSecond, out var unused).Ticks;
             if(ticks >= maxTicks)
             {
                 ticksCountResiduum = ticks - maxTicks;
@@ -270,7 +285,7 @@ namespace Antmicro.Renode.Time
             {
                 var nanoSeconds = ticks / TicksPerNanosecond;
                 ticksCountResiduum = ticks % TicksPerNanosecond;
-                return nanoSeconds * performanceInMips / TicksPerMicrosecond;
+                return (ulong)((UInt128)nanoSeconds * instructionsPerSecond / (TicksPerSecond / TicksPerNanosecond));
             }
         }
 
@@ -284,6 +299,7 @@ namespace Antmicro.Renode.Time
 
         public double TotalSeconds => ticks / (double)TicksPerSecond;
 
+        public const ulong InstructionsPerSecondInMips = 1000000;
         public const ulong TicksPerSecond = TicksPerMillisecond * 1000;
         public const ulong TicksPerMillisecond = TicksPerMicrosecond * 1000;
         public const ulong TicksPerMicrosecond = TicksPerNanosecond * 1000;

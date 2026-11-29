@@ -195,7 +195,7 @@ namespace Antmicro.Renode.Peripherals.CPU
             // Current implementation doesn't allow to running exact number of instructions, we just allow it to run for some time
             // that is proportional to expected instructions count.
             // Due to intricacies of modern CPUs this will also be non-deterministic between runs.
-            var time = TimeInterval.FromCPUCycles(numberOfInstructionsToExecute, PerformanceInMips, out var cyclesResiduum).TotalMicroseconds;
+            var time = TimeInterval.FromInstructions(numberOfInstructionsToExecute, PerformanceInIps, out var cyclesResiduum).TotalMicroseconds;
 
             numberOfExecutedInstructions = numberOfInstructionsToExecute;
 

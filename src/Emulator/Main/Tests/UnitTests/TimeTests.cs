@@ -148,5 +148,30 @@ namespace Antmicro.Renode.UnitTests
 
             Assert.Throws<OverflowException>(() => { var dummy = TimeInterval.Maximal + value; });
         }
+
+        [Test]
+        public void ShouldConvertInstructionsAtAWholeNumberOfMipsAsBefore()
+        {
+            Assert.AreEqual(TimeInterval.FromCPUCycles(1234567, 11, out var mipsResiduum), TimeInterval.FromInstructions(1234567, 11000000, out var ipsResiduum));
+            Assert.AreEqual(mipsResiduum, ipsResiduum);
+            Assert.AreEqual(TimeInterval.FromMicroseconds(1234).ToCPUCycles(11, out var _), TimeInterval.FromMicroseconds(1234).ToInstructions(11000000, out var _));
+        }
+
+        [Test]
+        public void ShouldConvertInstructionsAtATenthOfAMips()
+        {
+            // 11.1 MIPS: 111 instructions take exactly 10 us, the rest is the residuum
+            Assert.AreEqual(TimeInterval.FromMicroseconds(10), TimeInterval.FromInstructions(111, 11100000, out var residuum));
+            Assert.AreEqual(0, residuum);
+            Assert.AreEqual(TimeInterval.FromMicroseconds(10), TimeInterval.FromInstructions(150, 11100000, out residuum));
+            Assert.AreEqual(39, residuum);
+            Assert.AreEqual(111, TimeInterval.FromMicroseconds(10).ToInstructions(11100000, out var _));
+        }
+
+        [Test]
+        public void ShouldConvertTheMaximalIntervalToTheMaximalInstructions()
+        {
+            Assert.AreEqual(ulong.MaxValue, TimeInterval.Maximal.ToInstructions(11100000, out var _));
+        }
     }
 }
